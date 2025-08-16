@@ -1,19 +1,47 @@
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from .models import Base
-from dotenv import load_dotenv
-import os
+from sqlalchemy.orm import sessionmaker, Session
+from app.models.models import Base
+from app.config import settings
+import logging
 
-load_dotenv()  # Load variables from .env
+# Configure logging for database operations
+logger = logging.getLogger(__name__)
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+# Create database engine (with connection health checks)
+engine = create_engine(
+    settings.DATABASE_URL,
+    pool_pre_ping=True,  # Ensures stale connections are reconnected automatically
+    future=True  
+)
 
-# Create database engine
-engine = create_engine(DATABASE_URL)
+# SessionLocal factory for database sessions
+SessionLocal: sessionmaker = sessionmaker(
+    autocommit=False,
+    autoflush=False,
+    bind=engine,
+    class_=Session
+)
 
-# Create a session maker
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+def init_db() -> None:
+    """
+    Initialize database tables at application startup.
+    """
+    try:
+        Base.metadata.create_all(bind=engine)
+        logger.info("Database tables initialized successfully.")
+    except Exception as e:
+        logger.error(f"Database initialization failed: {e}")
+        raise
 
-# Initialize database (create tables)
-def init_db():
-    Base.metadata.create_all(bind=engine)
+def get_db():
+    """
+    FastAPI dependency for creating and cleaning up database sessions.
+
+    Yields:
+        Session: SQLAlchemy database session.
+    """
+    db: Session = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

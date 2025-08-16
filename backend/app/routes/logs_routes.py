@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 from ..database import SessionLocal
-from ..models import Log
+from ..models.models import Log
 from ..metrics import error_log_counter
 
 

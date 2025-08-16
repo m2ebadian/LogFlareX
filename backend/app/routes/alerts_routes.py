@@ -2,60 +2,60 @@ from fastapi import APIRouter, Depends, Query, HTTPException
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 from typing import List
-from ..database import SessionLocal
-from ..models import Log
+from pydantic import BaseModel, Field
+
+from app.database import get_db  
+from app.models.models import Log
+from app.routes.logs_routes import LogLevelEnum  
 
 router = APIRouter()
 
-def get_db():
+class AlertResponse(BaseModel):
     """
-    Dependency that provides a database session.
-    Closes the session automatically after the request.
+    Represents a triggered alert response.
     """
+    alert: str = Field(..., description="Description of the triggered alert")
+    error_count: int = Field(..., ge=0, description="Number of ERROR logs in the time window")
+    time_window_minutes: int = Field(..., ge=1, description="Time window in minutes used for evaluation")
+    trigger_threshold: int = Field(..., ge=1, description="Threshold that triggered the alert")
+    timestamp: datetime = Field(..., description="Time when the alert was generated")
 
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-class AlertResponse(dict):
-    """
-    Represents a triggered alert.
-
-    Keys:
-        alert (str): Description of the alert.
-        error_count (int): Number of ERROR logs in the time window.
-        time_window_minutes (int): Time window in minutes used for evaluation.
-        trigger_threshold (int): Threshold that triggered the alert.
-        timestamp (datetime): Time when the alert was generated.
-    """
-    
-    pass  # Keeping it simple, could use Pydantic later if needed
-
-@router.get("/alerts")
+@router.get("/alerts", response_model=List[AlertResponse])
 async def get_alerts(
-    minutes: int = Query(5, description="Time window to check (minutes)"),
-    error_threshold: int = Query(5, description="Trigger alert if ERROR count exceeds this"),
+    minutes: int = Query(5, ge=1, le=60, description="Time window to check (1-60 minutes)"),
+    error_threshold: int = Query(5, ge=1, le=1000, description="Trigger alert if ERROR count exceeds this"),
     db: Session = Depends(get_db)
-):
-    """Check if ERROR logs exceed threshold within a time window."""
+) -> List[AlertResponse]:
+    """
+    Check if ERROR logs exceed the threshold within a given time window.
+
+    Args:
+        minutes (int): Time window to check (default: 5).
+        error_threshold (int): Trigger alert if ERROR count exceeds this.
+        db (Session): Database session.
+
+    Returns:
+        List[AlertResponse]: List of triggered alerts (empty if none).
+    """
     try:
         time_limit = datetime.utcnow() - timedelta(minutes=minutes)
         error_count = (
             db.query(Log)
-            .filter(Log.level == "ERROR", Log.timestamp >= time_limit)
+            .filter(Log.level == LogLevelEnum.ERROR.value, Log.timestamp >= time_limit)
             .count()
         )
-        alerts = []
+
         if error_count > error_threshold:
-            alerts.append({
-                "alert": "High ERROR rate detected",
-                "error_count": error_count,
-                "time_window_minutes": minutes,
-                "trigger_threshold": error_threshold,
-                "timestamp": datetime.utcnow()
-            })
-        return {"alerts": alerts}
+            return [
+                AlertResponse(
+                    alert="High ERROR rate detected",
+                    error_count=error_count,
+                    time_window_minutes=minutes,
+                    trigger_threshold=error_threshold,
+                    timestamp=datetime.utcnow()
+                )
+            ]
+        return [] 
+
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Alert check failed: {str(e)}")
