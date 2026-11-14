@@ -1,19 +1,27 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
+from . import config
 from .models import Base
-from dotenv import load_dotenv
-import os
 
-load_dotenv()  # Load variables from .env
+connect_args = {}
+if config.DATABASE_URL.startswith("sqlite"):
+    # SQLite connections can't be shared across threads by default, and FastAPI
+    # runs sync endpoints in a thread pool.
+    connect_args = {"check_same_thread": False}
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-# Create database engine
-engine = create_engine(DATABASE_URL)
-
-# Create a session maker
+engine = create_engine(config.DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-# Initialize database (create tables)
+
 def init_db():
     Base.metadata.create_all(bind=engine)
+
+
+def get_db():
+    """FastAPI dependency that opens a session per request and always closes it."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

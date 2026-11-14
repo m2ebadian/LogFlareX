@@ -1,29 +1,61 @@
-version: "3.9"
-
 services:
   db:
-    image: postgres:14
-    container_name: logflarex-db
-    restart: always
+    image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: logflarex
-      POSTGRES_PASSWORD: logflarex
-      POSTGRES_DB: logflarex
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-logflarex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-logflarex}
+      POSTGRES_DB: ${POSTGRES_DB:-logflarex}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   backend:
     build: ./backend
-    container_name: logflarex-backend
-    restart: always
+    restart: unless-stopped
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-logflarex}:${POSTGRES_PASSWORD:-logflarex}@db:5432/${POSTGRES_DB:-logflarex}
+      API_KEY: ${API_KEY:-}
+      RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      ALERT_CHECK_INTERVAL: ${ALERT_CHECK_INTERVAL:-30}
     ports:
       - "8000:8000"
-    env_file:
-      - ./backend/.env
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+  # Optional: docker compose --profile monitoring up
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: ["monitoring"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    profiles: ["monitoring"]
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3001:3000"
 
 volumes:
   postgres_data:
